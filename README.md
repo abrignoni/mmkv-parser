@@ -271,13 +271,32 @@ bytes, the key decodes as UTF-8 and matches `[0-9\w\-\$\./:]+`, and its value
 container either begins with a length that accounts for the rest of it, is a bare
 varint, or is the 4 or 8 bytes MMKV writes a float and a double as.
 
-Measured against data holding no MMKV structure at all: zero false records per KiB
-on zero-filled, random, natural-language and JSON input, and about 1.2 per KiB on
-base64 and hex text, which nothing here rules out. A store whose values are encoded
-blobs will carve dirty.
+Measured with every offset tested on input holding no MMKV structure (1 MiB of
+each unless a size is given):
+
+| Input | False records |
+|---|---|
+| Zeros | 0 |
+| Random bytes, three seeds | 0, 1, 0 |
+| Base64 without line breaks | 1,318 (about 1.3 per KiB) |
+| Base64 in 76-column lines | 538 (about 0.5 per KiB) |
+| Hexadecimal text | 36,121 (about 35 per KiB) |
+| English word list, one word per line | 1,327 (about 1.3 per KiB) |
+| A JSON file, 397 KiB | 20 |
+| A man page, 237 KiB | 1 |
+| A licence text, 13 KiB | 1 |
+
+Any byte from 5 to 64 can be read as a key length, and text is full of them: tab,
+newline, quotation mark, parentheses, colon, plus sign and the digits. A false
+record follows wherever a run of key characters of exactly that length comes after
+one and the bytes after the run happen to read as a container. A word list carves
+because a newline reads as a key length of 10 and a letter followed by the letter
+before it ("on" is 111 then 110) reads as a string's length prefix. Text made of
+long runs without spaces (hex, base64, word lists, JSON) carves dirty, and so will a
+store whose values are encoded blobs or text like that.
 
 The space is excluded from the key character set deliberately, and it is what keeps
-text out. A space is byte 0x20, which is 32, so in running text it serves as a
+most prose out. A space is byte 0x20, which is 32, so in running text it serves as a
 key-length field and the 32 bytes after it read as a key: a space-permitting version
 of the same test produced 2,469 false records on a megabyte of prose, every one of
 them with a space in its key, while only 25 of 91,462 real keys measured across four
@@ -285,10 +304,11 @@ extractions contain one. The 5-to-64 window gives up the 1.4% of real keys short
 than 5 bytes and the 2.0% longer than 64; widening it was measured and rejected,
 because it tripled the false positives on base64.
 
-The signal that separates a real carve from a false one is repetition. A real
-carved record repeats a key, because that is what a superseded write is, and its
-key overlaps the live set; the false ones are each unique and match nothing live.
-`live_key` carries that per record.
+Repetition and overlap with the live set are the usual signals of a real carve. A
+real carved record repeats a key, because that is what a superseded write is, and
+its key overlaps the live set. False records can repeat a key too when the input
+repeats a prefix: 242 of the 1,327 from the word list and 6 of the 20 from the JSON
+file did. `live_key` carries the overlap per record.
 
 Encrypted stores are refused. Their space is ciphertext written under an earlier
 vector, and while AES-CFB resynchronises after one block, so a key would recover it
