@@ -15,6 +15,7 @@ structural test on the value container.
 Buffers are built by hand rather than taken from an extraction, so this test carries no
 sample data.
 """
+import collections
 import pathlib
 import random
 import subprocess
@@ -159,6 +160,32 @@ class CarveTest(unittest.TestCase):
         # and the exclusion is what does it: allow the space back and the text carves
         with mock.patch('mmkv_parser._CARVE_KEY', re.compile(r'^[0-9\w \-\$\./]+$')):
             self.assertGreater(len(carve_slack(path)), 100)
+
+    def test_a_word_list_carves_at_its_newlines(self):
+        """A newline is byte 10, a valid key length, so a word list carves dirty.
+
+        A false-positive class the docstring warns about, kept as a worked example.
+        After a newline, ten letters read as a key, and an eleventh and twelfth letter
+        that are consecutive bytes ("on" is 111 then 110) read as a string's length
+        prefix. The input repeats those prefixes, so the false records repeat keys
+        too, which is why repetition alone does not make a carve real.
+        """
+        random.seed(12)
+        carving = ['abbreviation', 'abalienation', 'abevacuation']
+        other = ['photo', 'session', 'profile', 'request', 'name', 'cache']
+        words = [random.choice(carving if random.random() < 0.2 else other)
+                 for _ in range(5000)]
+        text = '\n'.join(words).encode()
+        holder = b'\xff\xff\xff\x07'
+        region = holder + _entry('alpha', _string_value('AAA'))
+        payload = struct.pack('<I', len(region)) + region + text
+        carved = carve_slack(self._write(payload))
+
+        self.assertGreater(len(carved), 100)
+        self.assertEqual({payload[record.offset] for record in carved}, {10})
+        self.assertEqual({len(record.key) for record in carved}, {10})
+        self.assertTrue(any(count > 1 for count in
+                            collections.Counter(r.key for r in carved).values()))
 
     def test_a_store_whose_region_does_not_read_is_refused(self):
         """Ciphertext or damage. Decided by reading the region, not by the meta vector.
